@@ -1,8 +1,14 @@
 /**
- * Workout JSONL ingestor.
- * Reads daily_*.jsonl files from HEALTH_DATA_DIR and upserts workouts into daily_log.
+ * Workout ingestor — Health Auto Export webhook format.
  *
- * Each line: { "date":"2026-02-21", "workout":"Strength Training", "duration_min":45, "calories":320, "heart_rate_avg":142 }
+ * Each line in daily_*.jsonl:
+ *   { "timestamp": "...", "data": { "workouts": [ { "name", "start", "duration", "activeEnergyBurned", ... } ] } }
+ *
+ * - date    → extracted from workout.start ("2026-02-18 15:23:39 -0600" → "2026-02-18")
+ * - workout → workout.name
+ * - duration_min → workout.duration / 60
+ * - calories → workout.activeEnergyBurned.qty * 0.239 (kJ → kcal)
+ * - heart_rate_avg → workout.avgHeartRate.qty
  */
 
 import { NextResponse } from "next/server";
@@ -16,20 +22,38 @@ const DATA_DIR = process.env.HEALTH_DATA_DIR
   ? path.resolve(process.env.HEALTH_DATA_DIR)
   : path.join(process.cwd(), "data", "apple-health");
 
-interface WorkoutEntry {
-  date?: string;
-  day?: string;
-  workout?: string;
-  workout_type?: string;
+interface QuantityValue {
+  qty: number;
+  units: string;
+}
+
+interface RawWorkout {
   name?: string;
-  duration_min?: number;
-  duration_seconds?: number;
-  calories?: number;
-  energy_burned?: number;
-  active_energy?: number;
-  heart_rate_avg?: number;
-  distance_km?: number;
-  distance_mi?: number;
+  start?: string;
+  end?: string;
+  duration?: number;           // seconds
+  activeEnergyBurned?: QuantityValue;
+  avgHeartRate?: QuantityValue;
+  maxHeartRate?: QuantityValue;
+  distance?: QuantityValue;
+  isIndoor?: boolean;
+  location?: string;
+}
+
+interface WebhookLine {
+  timestamp?: string;
+  data?: {
+    workouts?: RawWorkout[];
+  };
+}
+
+function extractDate(dateStr: string): string {
+  // "2026-02-18 15:23:39 -0600" → "2026-02-18"
+  return dateStr.slice(0, 10);
+}
+
+function kJToKcal(kj: number): number {
+  return Math.round(kj * 0.239006);
 }
 
 export async function POST() {
@@ -43,30 +67,53 @@ export async function POST() {
       return NextResponse.json({ synced: 0, note: "No daily_*.jsonl files found" });
     }
 
-    // Group workouts by day — take best (most calories) per day
-    const dayMap: Record<string, WorkoutEntry & { _cals: number }> = {};
+    // day → best workout (highest calories)
+    const dayMap: Record<string, {
+      name: string;
+      durationMin: number | null;
+      calories: number | null;
+      hrAvg: number | null;
+      _cals: number;
+    }> = {};
 
     for (const file of files) {
       const raw = fs.readFileSync(path.join(DATA_DIR, file), "utf8");
       const lines = raw.split("\n").filter((l) => l.trim());
 
       for (const line of lines) {
+        let parsed: WebhookLine;
         try {
-          const entry = JSON.parse(line) as WorkoutEntry;
-          const day = entry.date || entry.day || "";
-          if (!day) continue;
+          parsed = JSON.parse(line) as WebhookLine;
+        } catch {
+          continue;
+        }
 
-          const cals =
-            entry.calories ??
-            entry.energy_burned ??
-            entry.active_energy ??
-            0;
+        const workouts = parsed?.data?.workouts;
+        if (!Array.isArray(workouts)) continue;
+
+        for (const w of workouts) {
+          if (!w.start) continue;
+          const day = extractDate(w.start);
+
+          const calories = w.activeEnergyBurned
+            ? (w.activeEnergyBurned.units === "kJ"
+              ? kJToKcal(w.activeEnergyBurned.qty)
+              : Math.round(w.activeEnergyBurned.qty))
+            : null;
+
+          const durationMin = w.duration != null ? Math.round(w.duration / 60) : null;
+          const hrAvg = w.avgHeartRate?.qty ?? null;
+          const cals = calories ?? 0;
 
           if (!dayMap[day] || cals > dayMap[day]._cals) {
-            dayMap[day] = { ...entry, _cals: cals };
+            dayMap[day] = {
+              name: w.name ?? "Workout",
+              durationMin,
+              calories,
+              hrAvg,
+              _cals: cals,
+            };
           }
-        } catch {
-          // skip malformed lines
         }
       }
     }
@@ -75,13 +122,7 @@ export async function POST() {
     const now = new Date().toISOString();
     let synced = 0;
 
-    for (const [day, entry] of Object.entries(dayMap)) {
-      const name = entry.workout || entry.workout_type || entry.name || "Workout";
-      const calories = entry.calories ?? entry.energy_burned ?? entry.active_energy ?? null;
-      const durationMin =
-        entry.duration_min ??
-        (entry.duration_seconds ? Math.round(entry.duration_seconds / 60) : null);
-
+    for (const [day, w] of Object.entries(dayMap)) {
       db.prepare(
         `INSERT INTO daily_log (day, workout_completed, workout_name, workout_calories, workout_duration_min, updated_at)
          VALUES (@day, 1, @name, @calories, @durationMin, @now)
@@ -91,11 +132,11 @@ export async function POST() {
            workout_calories = @calories,
            workout_duration_min = @durationMin,
            updated_at = @now`
-      ).run({ day, name, calories, durationMin, now });
+      ).run({ day, name: w.name, calories: w.calories, durationMin: w.durationMin, now });
       synced++;
     }
 
-    return NextResponse.json({ synced, files: files.length });
+    return NextResponse.json({ synced, files: files.length, days: Object.keys(dayMap).sort() });
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 });
   }
