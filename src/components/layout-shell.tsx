@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { Sidebar } from "./sidebar";
 
 const DashboardView = dynamic(() => import("./dashboard-view").then((m) => ({ default: m.DashboardView })));
+const RecoveryView = dynamic(() => import("./recovery-view").then((m) => ({ default: m.RecoveryView })));
 const LogView = dynamic(() => import("./log-view").then((m) => ({ default: m.LogView })));
 const SettingsView = dynamic(() => import("./settings-view").then((m) => ({ default: m.SettingsView })));
 const BloodworkView = dynamic(() => import("./bloodwork-view").then((m) => ({ default: m.BloodworkView })));
@@ -13,13 +14,14 @@ const RawView = dynamic(() => import("./raw-view").then((m) => ({ default: m.Raw
 
 const VIEW_TITLES: Record<string, string> = {
   dashboard: "Dashboard",
+  recovery: "Recovery",
   log: "Daily Log",
   bloodwork: "Blood Work",
   raw: "Raw Data",
   settings: "Settings",
 };
 
-const VALID_VIEWS = new Set<string>(Object.keys(VIEW_TITLES));
+const VALID_VIEWS = new Set<string>(["dashboard", "recovery", "log", "bloodwork", "raw", "settings"]);
 
 function parseHash(): string {
   if (typeof window === "undefined") return "dashboard";
@@ -66,6 +68,7 @@ export function LayoutShell() {
         </header>
         <main className="flex-1 overflow-y-auto" style={{ padding: "1.25rem" }}>
           {currentView === "dashboard" ? <DashboardView /> : null}
+          {currentView === "recovery" ? <RecoveryView /> : null}
           {currentView === "log" ? <LogView /> : null}
           {currentView === "bloodwork" ? <BloodworkView /> : null}
           {currentView === "raw" ? <RawView /> : null}

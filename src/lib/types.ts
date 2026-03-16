@@ -6,6 +6,10 @@ export interface DailyLog {
   sleep_hours: number | null;
   sleep_score: number | null;
   readiness_score: number | null;
+  recovery_score: number | null;
+  hrv_ms: number | null;
+  spo2_pct: number | null;
+  resting_hr: number | null;
   food_calories: number | null;
   protein_g: number | null;
   carbs_g: number | null;
@@ -18,6 +22,7 @@ export interface DailyLog {
   weight_lbs: number | null;
   water_oz: number | null;
   oura_synced_at: string | null;
+  apple_synced_at: string | null;
   chrono_synced_at: string | null;
   ladder_synced_at: string | null;
   updated_at: string;
@@ -52,4 +57,5 @@ export interface SyncStatus {
   last_oura_sync: string | null;
   last_chrono_sync: string | null;
   last_ladder_sync: string | null;
+  last_apple_sync: string | null;
 }

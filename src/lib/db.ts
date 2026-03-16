@@ -11,6 +11,7 @@ export function getDb(): Database.Database {
     _db.pragma("journal_mode = WAL");
     _db.pragma("busy_timeout = 5000");
     initTables(_db);
+    runMigrations(_db);
   }
   return _db;
 }
@@ -25,6 +26,10 @@ function initTables(db: Database.Database) {
       sleep_hours REAL,
       sleep_score INTEGER,
       readiness_score INTEGER,
+      recovery_score INTEGER,
+      hrv_ms REAL,
+      spo2_pct REAL,
+      resting_hr INTEGER,
       food_calories INTEGER,
       protein_g REAL,
       carbs_g REAL,
@@ -37,6 +42,7 @@ function initTables(db: Database.Database) {
       weight_lbs REAL,
       water_oz REAL,
       oura_synced_at TEXT,
+      apple_synced_at TEXT,
       chrono_synced_at TEXT,
       ladder_synced_at TEXT,
       updated_at TEXT DEFAULT (datetime('now'))
@@ -70,4 +76,24 @@ function initTables(db: Database.Database) {
       UNIQUE(marker, test_date)
     );
   `);
+}
+
+// Add new columns to existing DBs without breaking
+function runMigrations(db: Database.Database) {
+  const newCols = [
+    "recovery_score INTEGER",
+    "hrv_ms REAL",
+    "spo2_pct REAL",
+    "resting_hr INTEGER",
+    "apple_synced_at TEXT",
+  ];
+  for (const col of newCols) {
+    const colName = col.split(" ")[0];
+    try {
+      db.exec(`ALTER TABLE daily_log ADD COLUMN ${col}`);
+    } catch {
+      // Column already exists — ignore
+      void colName;
+    }
+  }
 }
